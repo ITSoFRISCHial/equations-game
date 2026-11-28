@@ -386,3 +386,86 @@ export function RainStorm({ onDone, durationMs = 2500 }: { onDone: () => void; d
     </div>
   );
 }
+
+/** A short, full-screen fireworks show launched from two little cannons. */
+export function Fireworks({ onDone }: { onDone: () => void }) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const onDoneRef = useRef(onDone);
+  useEffect(() => { onDoneRef.current = onDone; }, [onDone]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    let width = 0, height = 0, raf = 0;
+    const resize = () => {
+      width = window.innerWidth; height = window.innerHeight;
+      canvas.width = width * window.devicePixelRatio;
+      canvas.height = height * window.devicePixelRatio;
+      ctx.setTransform(window.devicePixelRatio, 0, 0, window.devicePixelRatio, 0, 0);
+    };
+    resize();
+    window.addEventListener("resize", resize);
+    const faces = ["😀", "😄", "😍", "😎", "🥳", "😊"];
+    type Spark = { x: number; y: number; vx: number; vy: number; color: string; life: number; max: number; face?: string; size: number; gravity: number };
+    const sparks: Spark[] = [];
+    const launches = Array.from({ length: reduced ? 4 : 8 }, (_, i) => ({
+      at: i * 440, from: i % 2 ? 0.87 : 0.13,
+      x: rand(0.2, 0.8), y: rand(0.12, 0.5), color: pick(COLORS),
+      face: pick(faces), style: i % 3, exploded: false,
+    }));
+    const start = performance.now();
+    let last = start;
+    const frame = (now: number) => {
+      const elapsed = now - start;
+      const dt = Math.min((now - last) / 16.67, 2); last = now;
+      ctx.clearRect(0, 0, width, height);
+      for (const shot of launches) {
+        const progress = (elapsed - shot.at) / 650;
+        if (progress >= 0 && progress < 1) {
+          const x = (shot.from + (shot.x - shot.from) * progress) * width;
+          const y = height - (height - shot.y * height) * (1 - (1 - progress) ** 2);
+          ctx.beginPath(); ctx.moveTo(x, y + 25); ctx.lineTo(x, y);
+          ctx.strokeStyle = shot.color; ctx.lineWidth = 4; ctx.shadowBlur = 15; ctx.shadowColor = shot.color; ctx.stroke(); ctx.shadowBlur = 0;
+        } else if (progress >= 1 && !shot.exploded) {
+          shot.exploded = true;
+          const count = reduced ? 20 : 48;
+          for (let i = 0; i < count; i++) {
+            const angle = i / count * Math.PI * 2;
+            const speed = shot.style === 1 ? (i % 2 ? 2 : 5) : rand(2, 5);
+            sparks.push({ x: shot.x * width, y: shot.y * height, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed, color: shot.style === 2 ? pick(COLORS) : shot.color, life: 0, max: rand(45, 75), size: rand(2, 5), gravity: shot.style === 1 ? 0.025 : 0.045 });
+          }
+          sparks.push({ x: shot.x * width, y: shot.y * height, vx: 0, vy: -0.3, color: shot.color, life: 0, max: 75, face: shot.face, size: 42, gravity: 0.01 });
+        }
+      }
+      for (const p of sparks) {
+        p.life += dt; if (p.life >= p.max) continue;
+        p.x += p.vx * dt; p.y += p.vy * dt; p.vy += p.gravity * dt;
+        ctx.globalAlpha = Math.min(1, (p.max - p.life) / 20);
+        if (p.face) { ctx.font = `${p.size}px sans-serif`; ctx.textAlign = "center"; ctx.fillText(p.face, p.x, p.y); }
+        else { ctx.beginPath(); ctx.fillStyle = p.color; ctx.shadowColor = p.color; ctx.shadowBlur = 12; ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2); ctx.fill(); ctx.shadowBlur = 0; }
+      }
+      ctx.globalAlpha = 1;
+      if (elapsed < 5200) raf = requestAnimationFrame(frame); else onDoneRef.current();
+    };
+    raf = requestAnimationFrame(frame);
+    return () => { cancelAnimationFrame(raf); window.removeEventListener("resize", resize); };
+  }, []);
+
+  return createPortal(
+    <div aria-hidden="true" style={{ position: "fixed", inset: 0, zIndex: 100, pointerEvents: "none", overflow: "hidden" }}>
+      <canvas ref={canvasRef} style={{ position: "absolute", inset: 0, width: "100%", height: "100%" }} />
+      {[false, true].map((right) => (
+        <svg key={String(right)} viewBox="0 0 100 85" style={{ position: "absolute", bottom: 0, [right ? "right" : "left"]: "7%", width: "clamp(65px, 12vw, 110px)", transform: right ? "scaleX(-1)" : undefined, filter: "drop-shadow(0 3px 3px #602050)" }}>
+          <path d="M28 53 L55 8 L74 20 L49 65 Z" fill="#7139b6" stroke="#3d175e" strokeWidth="4" />
+          <path d="M52 13 L57 5 L78 18 L73 26 Z" fill="#ffc83d" stroke="#803e18" strokeWidth="3" />
+          <path d="M12 65 Q35 45 62 63 L74 76 H10 Z" fill="#ff6d8d" stroke="#80345f" strokeWidth="4" />
+          <circle cx="36" cy="67" r="14" fill="#ffca40" stroke="#803e18" strokeWidth="4" />
+          <circle cx="36" cy="67" r="4" fill="#803e18" />
+        </svg>
+      ))}
+    </div>, document.body,
+  );
+}
