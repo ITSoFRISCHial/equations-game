@@ -1,7 +1,7 @@
 "use client";
 
-import { useState, useEffect, useCallback, useMemo, useRef } from "react";
-import SunBadge, { type SunState } from "./SunBadge";
+import { useState, useEffect, useCallback, useMemo, useRef, useSyncExternalStore } from "react";
+import SunBadge, { POP_DURATION_MS, type SunState } from "./SunBadge";
 import { ConfettiTornado, RainStorm } from "./Effects";
 
 interface Equation {
@@ -44,6 +44,52 @@ const COUNTING_EMOJIS: CountingEmoji[] = [
 ];
 
 const EQUATIONS_PER_ROUND = 3;
+
+const MIN_MAX_SUM = 5;
+const MAX_MAX_SUM = 200;
+const DEFAULT_MAX_SUM = 20;
+const MAX_SUM_PRESETS = [10, 20, 50, 100, 200];
+const MAX_SUM_STORAGE_KEY = "add-game-max-sum";
+
+// On a correct answer the suns pop one at a time: the equation tokens left to
+// right, then the answer buttons left to right.
+const POP_INTERVAL_MS = 450;
+const EQUATION_TOKEN_COUNT = 5;
+const CHOICE_COUNT = 5;
+const LAST_POP_DELAY_MS = (EQUATION_TOKEN_COUNT + CHOICE_COUNT - 1) * POP_INTERVAL_MS;
+
+const equationPopDelay = (index: number) => index * POP_INTERVAL_MS;
+const choicePopDelay = (index: number) => (EQUATION_TOKEN_COUNT + index) * POP_INTERVAL_MS;
+
+function clampMaxSum(value: string): number {
+  const parsed = Math.round(Number(value));
+  if (value.trim() === "" || !Number.isFinite(parsed)) return DEFAULT_MAX_SUM;
+  return Math.min(MAX_MAX_SUM, Math.max(MIN_MAX_SUM, parsed));
+}
+
+function saveMaxSum(value: number) {
+  try {
+    window.localStorage.setItem(MAX_SUM_STORAGE_KEY, String(value));
+  } catch {
+    // Storage can be unavailable (private browsing); the setting still works for this visit.
+  }
+}
+
+const NARROW_QUERY = "(max-width: 639px)";
+
+function subscribeNarrow(onChange: () => void) {
+  const query = window.matchMedia(NARROW_QUERY);
+  query.addEventListener("change", onChange);
+  return () => query.removeEventListener("change", onChange);
+}
+
+function useIsNarrow() {
+  return useSyncExternalStore(
+    subscribeNarrow,
+    () => window.matchMedia(NARROW_QUERY).matches,
+    () => false
+  );
+}
 
 const TITLE_LETTERS = [
   { char: "E", color: "#FF0000" },
@@ -188,36 +234,50 @@ function IntroAnimation({ onComplete }: { onComplete: () => void }) {
   );
 }
 
-function generateEquation(): Equation {
+function randomInt(maxInclusive: number): number {
+  return Math.floor(Math.random() * (maxInclusive + 1));
+}
+
+// maxSum caps the total for addition and the starting number for subtraction.
+function generateEquation(maxSum: number): Equation {
   const isAddition = Math.random() > 0.5;
 
   if (isAddition) {
-    const answer = Math.floor(Math.random() * 21);
-    const num1 = Math.floor(Math.random() * (answer + 1));
+    const answer = randomInt(maxSum);
+    const num1 = randomInt(answer);
     const num2 = answer - num1;
     return { num1, num2, operator: "+", answer };
   } else {
-    const num1 = Math.floor(Math.random() * 21);
-    const num2 = Math.floor(Math.random() * (num1 + 1));
+    const num1 = randomInt(maxSum);
+    const num2 = randomInt(num1);
     const answer = num1 - num2;
     return { num1, num2, operator: "-", answer };
   }
 }
 
-function generateAnswerChoices(correctAnswer: number): number[] {
-  const choices = new Set<number>();
-  choices.add(correctAnswer);
+function shuffle<T>(items: T[]): T[] {
+  const result = [...items];
+  for (let i = result.length - 1; i > 0; i--) {
+    const j = randomInt(i);
+    [result[i], result[j]] = [result[j], result[i]];
+  }
+  return result;
+}
 
-  while (choices.size < 5) {
-    const offset = Math.floor(Math.random() * 10) - 5;
-    const wrongAnswer = correctAnswer + offset;
-
-    if (wrongAnswer >= 0 && wrongAnswer <= 20 && wrongAnswer !== correctAnswer) {
-      choices.add(wrongAnswer);
+// The correct answer plus nearby wrong ones, all within 0..maxSum.
+// maxSum is at least MIN_MAX_SUM, so there are always enough distinct values.
+function generateAnswerChoices(correctAnswer: number, maxSum: number): number[] {
+  let nearby: number[] = [];
+  for (let radius = 5; nearby.length < CHOICE_COUNT - 1 && radius <= maxSum + 5; radius++) {
+    nearby = [];
+    const low = Math.max(0, correctAnswer - radius);
+    const high = Math.min(maxSum, correctAnswer + radius);
+    for (let value = low; value <= high; value++) {
+      if (value !== correctAnswer) nearby.push(value);
     }
   }
 
-  return Array.from(choices).sort(() => Math.random() - 0.5);
+  return shuffle([correctAnswer, ...shuffle(nearby).slice(0, CHOICE_COUNT - 1)]);
 }
 
 function getRandomEmoji(): CountingEmoji {
@@ -235,7 +295,17 @@ function pluralize(name: string, count: number): string {
   return name + "s";
 }
 
-function EmojiGroup({ count, emoji, maxPerRow = 5 }: { count: number; emoji: string; maxPerRow?: number }) {
+function EmojiRows({
+  count,
+  emoji,
+  itemClassName,
+  maxPerRow = 5,
+}: {
+  count: number;
+  emoji: string;
+  itemClassName: string;
+  maxPerRow?: number;
+}) {
   const rows: string[][] = [];
   let remaining = count;
 
@@ -250,10 +320,94 @@ function EmojiGroup({ count, emoji, maxPerRow = 5 }: { count: number; emoji: str
       {rows.map((row, i) => (
         <div key={i} className="flex gap-0.5">
           {row.map((e, j) => (
-            <span key={j} className="text-lg sm:text-xl md:text-2xl">{e}</span>
+            <span key={j} className={itemClassName}>{e}</span>
           ))}
         </div>
       ))}
+    </div>
+  );
+}
+
+// A 2x5 frame holding exactly ten tiny emojis.
+function TenFrame({ emoji }: { emoji: string }) {
+  return (
+    <div className="grid grid-cols-5 rounded border border-purple-400 bg-white p-px">
+      {Array.from({ length: 10 }, (_, i) => (
+        <span
+          key={i}
+          className="flex h-2 w-2 items-center justify-center text-[6px] leading-none sm:h-2.5 sm:w-2.5 sm:text-[8px]"
+        >
+          {emoji}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+// Up to 20 items are shown one by one. Larger counts are grouped into
+// hundreds tiles, ten-frames and loose ones so they stay countable and fit.
+function EmojiGroup({ count, emoji }: { count: number; emoji: string }) {
+  if (count <= 20) {
+    return (
+      <EmojiRows count={count} emoji={emoji} itemClassName="text-[13px] sm:text-lg md:text-xl" />
+    );
+  }
+
+  const hundreds = Math.floor(count / 100);
+  const tens = Math.floor((count % 100) / 10);
+  const ones = count % 10;
+
+  return (
+    <div className="flex flex-col items-center gap-1">
+      {Array.from({ length: hundreds }, (_, i) => (
+        <div
+          key={i}
+          className="whitespace-nowrap rounded-md border-2 border-purple-600 bg-purple-100 px-2 text-xs font-bold text-purple-900 sm:text-sm"
+        >
+          100 × {emoji}
+        </div>
+      ))}
+      {tens > 0 && (
+        <div className="flex flex-wrap justify-center gap-0.5">
+          {Array.from({ length: tens }, (_, i) => (
+            <TenFrame key={i} emoji={emoji} />
+          ))}
+        </div>
+      )}
+      {ones > 0 && <EmojiRows count={ones} emoji={emoji} itemClassName="text-[11px] sm:text-sm" />}
+    </div>
+  );
+}
+
+function EmojiNumberGroup({
+  count,
+  emoji,
+  sunState,
+  delay,
+  popDelay,
+  size,
+}: {
+  count: number;
+  emoji: string;
+  sunState: SunState;
+  delay: number;
+  popDelay: number;
+  size: number;
+}) {
+  return (
+    <div className="flex min-w-0 flex-1 flex-col items-center">
+      <SunBadge
+        state={sunState}
+        size={size}
+        delay={delay}
+        popDelay={popDelay}
+        className="text-3xl sm:text-4xl font-bold text-gray-800 mb-1"
+      >
+        {count}
+      </SunBadge>
+      <div className="bg-gray-100 rounded-xl p-1 sm:p-1.5 min-h-[48px] sm:min-h-[60px] max-w-full flex items-center justify-center">
+        <EmojiGroup count={count} emoji={emoji} />
+      </div>
     </div>
   );
 }
@@ -267,40 +421,45 @@ function EmojiEquationDisplay({
   currentEmoji: CountingEmoji;
   sunState: SunState;
 }) {
+  const isNarrow = useIsNarrow();
+  const numberSize = isNarrow ? 52 : 64;
+  const symbolSize = 40;
+  const symbolClassName = "text-3xl sm:text-4xl font-bold text-gray-800";
+
   return (
-    <div className="flex items-center justify-center gap-2 sm:gap-4 w-full">
+    <div className="flex items-center justify-center gap-1 sm:gap-2 w-full">
       {/* First group */}
-      <div className="flex flex-col items-center">
-        <SunBadge state={sunState} size={64} delay={0} className="text-3xl sm:text-4xl font-bold text-gray-800 mb-1">
-          {equation.num1}
-        </SunBadge>
-        <div className="bg-gray-100 rounded-xl p-2 min-h-[60px] flex items-center justify-center">
-          <EmojiGroup count={equation.num1} emoji={currentEmoji.emoji} />
-        </div>
-      </div>
+      <EmojiNumberGroup
+        count={equation.num1}
+        emoji={currentEmoji.emoji}
+        sunState={sunState}
+        size={numberSize}
+        delay={0}
+        popDelay={equationPopDelay(0)}
+      />
 
       {/* Operator */}
-      <SunBadge state={sunState} size={64} delay={80} className="text-4xl sm:text-5xl font-bold text-gray-800">
+      <SunBadge state={sunState} size={symbolSize} delay={80} popDelay={equationPopDelay(1)} className={symbolClassName}>
         {equation.operator === "-" ? "−" : "+"}
       </SunBadge>
 
       {/* Second group */}
-      <div className="flex flex-col items-center">
-        <SunBadge state={sunState} size={64} delay={160} className="text-3xl sm:text-4xl font-bold text-gray-800 mb-1">
-          {equation.num2}
-        </SunBadge>
-        <div className="bg-gray-100 rounded-xl p-2 min-h-[60px] flex items-center justify-center">
-          <EmojiGroup count={equation.num2} emoji={currentEmoji.emoji} />
-        </div>
-      </div>
+      <EmojiNumberGroup
+        count={equation.num2}
+        emoji={currentEmoji.emoji}
+        sunState={sunState}
+        size={numberSize}
+        delay={160}
+        popDelay={equationPopDelay(2)}
+      />
 
       {/* Equals */}
-      <SunBadge state={sunState} size={64} delay={240} className="text-4xl sm:text-5xl font-bold text-gray-800">
+      <SunBadge state={sunState} size={symbolSize} delay={240} popDelay={equationPopDelay(3)} className={symbolClassName}>
         =
       </SunBadge>
 
       {/* Question mark */}
-      <SunBadge state={sunState} size={64} delay={320} className="text-4xl sm:text-5xl font-bold text-gray-800">
+      <SunBadge state={sunState} size={symbolSize} delay={320} popDelay={equationPopDelay(4)} className={symbolClassName}>
         ?
       </SunBadge>
     </div>
@@ -308,6 +467,7 @@ function EmojiEquationDisplay({
 }
 
 function TextEquationDisplay({ equation, sunState }: { equation: Equation; sunState: SunState }) {
+  const isNarrow = useIsNarrow();
   const tokens = [
     String(equation.num1),
     equation.operator === "-" ? "−" : "+",
@@ -315,15 +475,18 @@ function TextEquationDisplay({ equation, sunState }: { equation: Equation; sunSt
     "=",
     "?",
   ];
+  // Three-digit numbers use a smaller font on wide screens so the row still fits the card.
+  const isLong = Math.max(equation.num1, equation.num2) >= 100;
   return (
-    <div className="flex items-center justify-center gap-0 sm:gap-2">
+    <div className="flex items-center justify-center gap-0 md:gap-2">
       {tokens.map((t, i) => (
         <SunBadge
           key={i}
           state={sunState}
-          size={76}
+          size={isNarrow ? 56 : 76}
           delay={i * 80}
-          className="text-4xl sm:text-5xl md:text-6xl font-bold text-gray-800"
+          popDelay={equationPopDelay(i)}
+          className={`text-3xl sm:text-5xl ${isLong ? "" : "md:text-6xl"} font-bold text-gray-800`}
         >
           {t}
         </SunBadge>
@@ -424,13 +587,77 @@ function ModeToggle({
 
 function RainbowTitle() {
   return (
-    <h1 className="text-3xl sm:text-4xl md:text-6xl font-bold mb-4 sm:mb-6 md:mb-8 text-center">
+    <h1 className="text-3xl sm:text-4xl md:text-6xl font-bold mb-4 sm:mb-6 md:mb-8 [@media(max-height:700px)]:mb-2 [@media(max-height:700px)]:text-4xl text-center">
       {TITLE_LETTERS.map((letter, index) => (
         <span key={index} style={{ color: letter.color }}>
           {letter.char}
         </span>
       ))}
     </h1>
+  );
+}
+
+function MaxSumSetting({
+  draft,
+  onDraftChange,
+  onCommit,
+}: {
+  draft: string;
+  onDraftChange: (value: string) => void;
+  onCommit: (value: string) => void;
+}) {
+  const value = clampMaxSum(draft);
+
+  return (
+    <fieldset className="mb-4 sm:mb-6 [@media(max-height:700px)]:mb-3 rounded-2xl bg-purple-50 p-3 text-gray-700">
+      <legend className="sr-only">Biggest total</legend>
+      <div className="flex items-center justify-center gap-2">
+        <label htmlFor="max-sum" className="text-base sm:text-lg font-bold">
+          Numbers up to
+        </label>
+        <input
+          id="max-sum"
+          type="number"
+          inputMode="numeric"
+          min={MIN_MAX_SUM}
+          max={MAX_MAX_SUM}
+          value={draft}
+          onChange={(e) => onDraftChange(e.target.value)}
+          onBlur={() => onCommit(draft)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") e.currentTarget.blur();
+          }}
+          className="w-20 rounded-lg border-2 border-purple-300 bg-white py-1 text-center text-xl font-bold text-gray-900 focus:border-purple-600 focus:outline-none"
+        />
+      </div>
+      <input
+        type="range"
+        min={MIN_MAX_SUM}
+        max={MAX_MAX_SUM}
+        value={value}
+        onChange={(e) => onCommit(e.target.value)}
+        aria-label="Biggest total slider"
+        className="my-2 block w-full cursor-pointer accent-purple-600"
+      />
+      <div className="flex justify-center gap-1 sm:gap-2">
+        {MAX_SUM_PRESETS.map((preset) => (
+          <button
+            key={preset}
+            type="button"
+            onClick={() => onCommit(String(preset))}
+            aria-pressed={value === preset}
+            className={`min-w-0 flex-1 rounded-full py-1.5 text-sm sm:text-base font-bold transition-colors ${
+              value === preset
+                ? "bg-purple-600 text-white"
+                : "bg-white text-purple-700 shadow hover:bg-purple-100"
+            }`}
+          >
+            {preset}
+          </button>
+        ))}
+      </div>
+      <p className="mt-2 text-xs text-gray-500">Biggest total when adding, or starting number when subtracting.</p>
+    </fieldset>
   );
 }
 
@@ -446,15 +673,39 @@ export default function MathGame() {
   const [showRain, setShowRain] = useState(false);
   const [isEmojiMode, setIsEmojiMode] = useState(false);
   const [currentEmoji, setCurrentEmoji] = useState<CountingEmoji>(COUNTING_EMOJIS[0]);
+  // The text in the number input; it is clamped on blur and when a round starts.
+  const [maxSumDraft, setMaxSumDraft] = useState(String(DEFAULT_MAX_SUM));
+  // The limit used by the round in progress.
+  const [roundMaxSum, setRoundMaxSum] = useState(DEFAULT_MAX_SUM);
+  const hasAdvancedRef = useRef(false);
+
+  // Read the saved setting after mount to avoid a hydration mismatch.
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(MAX_SUM_STORAGE_KEY);
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      if (saved !== null) setMaxSumDraft(String(clampMaxSum(saved)));
+    } catch {
+      // Keep the default when storage is unavailable.
+    }
+  }, []);
+
+  const commitMaxSum = (value: string) => {
+    const next = clampMaxSum(value);
+    setMaxSumDraft(String(next));
+    saveMaxSum(next);
+    return next;
+  };
 
   const handleIntroComplete = useCallback(() => {
     setGameState("start");
   }, []);
 
-  const startNewQuestion = useCallback(() => {
-    const newEquation = generateEquation();
+  const startNewQuestion = useCallback((maxSum: number) => {
+    const newEquation = generateEquation(maxSum);
+    hasAdvancedRef.current = false;
     setEquation(newEquation);
-    setChoices(generateAnswerChoices(newEquation.answer));
+    setChoices(generateAnswerChoices(newEquation.answer, maxSum));
     setSelectedAnswer(null);
     setIsCorrect(null);
     setCurrentEmoji(getRandomEmoji());
@@ -462,9 +713,11 @@ export default function MathGame() {
   }, []);
 
   const startGame = () => {
+    const maxSum = commitMaxSum(maxSumDraft);
+    setRoundMaxSum(maxSum);
     setScore({ correct: 0, wrong: 0 });
     setQuestionNumber(1);
-    startNewQuestion();
+    startNewQuestion(maxSum);
   };
 
   const handleAnswer = (answer: number) => {
@@ -477,19 +730,28 @@ export default function MathGame() {
 
     if (correct) {
       setScore((prev) => ({ ...prev, correct: prev.correct + 1 }));
-      setShowTornado(true);
     } else {
       setScore((prev) => ({ ...prev, wrong: prev.wrong + 1 }));
       setShowRain(true);
     }
   };
 
+  // On a correct answer, start the tornado only after the last sun has popped.
+  useEffect(() => {
+    if (gameState !== "feedback" || !isCorrect) return;
+    const timer = window.setTimeout(() => setShowTornado(true), LAST_POP_DELAY_MS + POP_DURATION_MS);
+    return () => window.clearTimeout(timer);
+  }, [gameState, isCorrect]);
+
   const nextQuestion = () => {
+    if (hasAdvancedRef.current) return;
+    hasAdvancedRef.current = true;
+
     if (questionNumber >= EQUATIONS_PER_ROUND) {
       setGameState("roundEnd");
     } else {
       setQuestionNumber((prev) => prev + 1);
-      startNewQuestion();
+      startNewQuestion(roundMaxSum);
     }
   };
 
@@ -517,9 +779,12 @@ export default function MathGame() {
 
   const getButtonColor = (index: number, choice: number) => {
     if (gameState === "feedback" && equation) {
-      // Correct answer - always show green and bouncing
+      // Correct answer - always show green. It only bounces after a wrong guess,
+      // so that nothing moves or covers the suns while they pop.
       if (choice === equation.answer) {
-        return "bg-green-500 hover:bg-green-500 scale-110 animate-bounce";
+        return isCorrect
+          ? "bg-green-500 hover:bg-green-500"
+          : "bg-green-500 hover:bg-green-500 scale-110 animate-bounce";
       }
       // Wrong answer that was selected - show red
       if (choice === selectedAnswer && !isCorrect) {
@@ -554,12 +819,13 @@ export default function MathGame() {
       {gameState !== "intro" && <RainbowTitle />}
 
       {gameState === "start" && (
-        <div className="bg-white rounded-3xl p-6 sm:p-8 shadow-2xl text-center relative z-10 max-w-sm sm:max-w-md">
-          <p className="text-xl sm:text-2xl mb-4 sm:mb-6 text-gray-700">Ready to play?</p>
-          <p className="text-base sm:text-lg mb-4 sm:mb-6 text-gray-500">Answer {EQUATIONS_PER_ROUND} math questions!</p>
+        <div className="bg-white rounded-3xl p-5 sm:p-8 [@media(max-height:700px)]:p-5 shadow-2xl text-center relative z-10 w-full max-w-sm sm:max-w-md">
+          <p className="text-xl sm:text-2xl mb-2 sm:mb-4 [@media(max-height:700px)]:mb-1 text-gray-700">Ready to play?</p>
+          <p className="text-base sm:text-lg mb-3 sm:mb-4 [@media(max-height:700px)]:mb-2 text-gray-500">Answer {EQUATIONS_PER_ROUND} math questions!</p>
+          <MaxSumSetting draft={maxSumDraft} onDraftChange={setMaxSumDraft} onCommit={commitMaxSum} />
           <button
             onClick={startGame}
-            className="bg-gradient-to-r from-green-400 to-blue-500 text-white text-2xl sm:text-3xl font-bold py-3 sm:py-4 px-8 sm:px-12 rounded-full transform hover:scale-110 transition-transform shadow-lg"
+            className="bg-gradient-to-r from-green-400 to-blue-500 text-white text-2xl sm:text-3xl font-bold py-3 sm:py-4 [@media(max-height:700px)]:py-2 px-8 sm:px-12 rounded-full transform hover:scale-110 transition-transform shadow-lg"
           >
             Start!
           </button>
@@ -567,9 +833,9 @@ export default function MathGame() {
       )}
 
       {(gameState === "playing" || gameState === "feedback") && equation && (
-        <div className="bg-white rounded-2xl sm:rounded-3xl p-3 sm:p-6 md:p-8 shadow-2xl text-center w-full max-w-xs sm:max-w-md md:max-w-lg relative z-50 flex flex-col">
+        <div className="bg-white rounded-2xl sm:rounded-3xl p-3 sm:p-6 md:p-8 [@media(max-height:700px)]:py-3 shadow-2xl text-center w-full max-w-sm sm:max-w-md md:max-w-lg relative z-50 flex flex-col">
           {/* Header with score, mode toggle, and play button */}
-          <div className="flex items-center justify-between mb-2 sm:mb-4 gap-2">
+          <div className="flex items-center justify-between mb-2 sm:mb-4 [@media(max-height:700px)]:mb-1 gap-2">
             <span className="text-green-600 font-bold text-sm sm:text-lg">✓ {score.correct}</span>
             <div className="flex items-center gap-2">
               <ModeToggle isEmojiMode={isEmojiMode} onToggle={toggleMode} />
@@ -578,12 +844,12 @@ export default function MathGame() {
             <span className="text-red-600 font-bold text-sm sm:text-lg">✗ {score.wrong}</span>
           </div>
 
-          <div className="text-xs sm:text-sm text-gray-500 mb-2 sm:mb-4">
+          <div className="text-xs sm:text-sm text-gray-500 mb-2 sm:mb-4 [@media(max-height:700px)]:mb-1">
             Question {questionNumber} of {EQUATIONS_PER_ROUND}
           </div>
 
           {/* Equation Display */}
-          <div className="mb-4 sm:mb-6 md:mb-8 flex items-center justify-center min-h-[80px] sm:min-h-[120px]">
+          <div className="mb-4 sm:mb-6 md:mb-8 [@media(max-height:700px)]:mb-3 flex items-center justify-center min-h-[80px] sm:min-h-[120px] [@media(max-height:700px)]:min-h-[80px]">
             {isEmojiMode ? (
               <EmojiEquationDisplay equation={equation} currentEmoji={currentEmoji} sunState={sunState} />
             ) : (
@@ -592,13 +858,13 @@ export default function MathGame() {
           </div>
 
           {/* Answer Choices */}
-          <div className="grid grid-cols-5 gap-1 sm:gap-2 md:gap-4 mb-3 sm:mb-6">
+          <div className="grid grid-cols-5 gap-1 sm:gap-2 md:gap-3 mb-1 sm:mb-2">
             {choices.map((choice, index) => (
               <button
                 key={index}
                 onClick={() => handleAnswer(choice)}
                 disabled={gameState === "feedback"}
-                className={`${getButtonColor(index, choice)} text-white text-lg sm:text-2xl md:text-3xl font-bold py-2 sm:py-4 px-1 sm:px-2 md:px-6 rounded-lg sm:rounded-xl transform transition-all duration-200 ${
+                className={`${getButtonColor(index, choice)} flex min-w-0 items-center justify-center text-white text-lg sm:text-2xl md:text-3xl font-bold py-2 sm:py-4 [@media(max-height:700px)]:py-2 px-0 rounded-lg sm:rounded-xl transition-all duration-200 ${
                   gameState === "playing" ? "hover:scale-110 active:scale-95" : ""
                 } shadow-lg disabled:cursor-not-allowed`}
               >
@@ -614,6 +880,7 @@ export default function MathGame() {
                   }
                   size={52}
                   delay={index * 120}
+                  popDelay={choicePopDelay(index)}
                   className="text-gray-900"
                 >
                   {choice}
@@ -622,10 +889,10 @@ export default function MathGame() {
             ))}
           </div>
 
-          {/* Feedback */}
-          {gameState === "feedback" && (
-            <div className="mt-2 sm:mt-4">
-              {isCorrect ? (
+          {/* Feedback (space is reserved so the card does not shift while suns pop) */}
+          <div className="flex min-h-[32px] sm:min-h-[40px] items-center justify-center">
+            {gameState === "feedback" &&
+              (isCorrect ? (
                 <div className="text-xl sm:text-3xl font-bold text-green-600 animate-bounce">
                   Correct!
                 </div>
@@ -633,33 +900,33 @@ export default function MathGame() {
                 <div className="text-lg sm:text-2xl font-bold text-red-600">
                   The answer was {equation.answer}
                 </div>
-              )}
-            </div>
-          )}
+              ))}
+          </div>
         </div>
       )}
 
       {gameState === "roundEnd" && (
-        <div className="bg-white rounded-3xl p-6 sm:p-8 shadow-2xl text-center relative z-10 max-w-sm sm:max-w-md">
-          <h2 className="text-2xl sm:text-4xl font-bold mb-4 sm:mb-6 text-gray-800">Round Complete!</h2>
-          <div className="text-4xl sm:text-6xl mb-4">
+        <div className="bg-white rounded-3xl p-5 sm:p-8 [@media(max-height:700px)]:p-4 shadow-2xl text-center relative z-10 w-full max-w-sm sm:max-w-md">
+          <h2 className="text-2xl sm:text-4xl font-bold mb-3 sm:mb-6 [@media(max-height:700px)]:mb-1 text-gray-800">Round Complete!</h2>
+          <div className="text-4xl sm:text-6xl mb-3 [@media(max-height:700px)]:mb-1 [@media(max-height:700px)]:text-3xl">
             {score.correct === EQUATIONS_PER_ROUND ? "⭐" : score.correct >= 2 ? "👏" : "💪"}
           </div>
-          <div className="text-xl sm:text-2xl mb-4">
+          <div className="text-xl sm:text-2xl mb-3 [@media(max-height:700px)]:mb-1">
             <span className="text-green-600 font-bold">{score.correct} correct</span>
             {" "}&{" "}
             <span className="text-red-600 font-bold">{score.wrong} wrong</span>
           </div>
-          <p className="text-lg sm:text-xl text-gray-600 mb-4 sm:mb-6">
+          <p className="text-lg sm:text-xl text-gray-600 mb-3 sm:mb-4 [@media(max-height:700px)]:mb-2 [@media(max-height:700px)]:text-base">
             {score.correct === EQUATIONS_PER_ROUND
               ? "Perfect! You're a math superstar!"
               : score.correct >= 2
               ? "Great job! Keep practicing!"
               : "Good try! Let's practice more!"}
           </p>
+          <MaxSumSetting draft={maxSumDraft} onDraftChange={setMaxSumDraft} onCommit={commitMaxSum} />
           <button
             onClick={startGame}
-            className="bg-gradient-to-r from-green-400 to-blue-500 text-white text-xl sm:text-2xl font-bold py-3 sm:py-4 px-8 sm:px-10 rounded-full transform hover:scale-110 transition-transform shadow-lg"
+            className="bg-gradient-to-r from-green-400 to-blue-500 text-white text-xl sm:text-2xl font-bold py-3 sm:py-4 [@media(max-height:700px)]:py-2 px-8 sm:px-10 rounded-full transform hover:scale-110 transition-transform shadow-lg"
           >
             Play Again!
           </button>
