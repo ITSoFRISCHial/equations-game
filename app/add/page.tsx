@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback, useMemo, useRef, useSyncExternalStore } from "react";
+import RoundLengthPicker from "../RoundLengthPicker";
 import SunBadge, { POP_DURATION_MS, type SunState } from "./SunBadge";
 import { ConfettiTornado, Fireworks, RainStorm } from "./Effects";
 
@@ -43,7 +44,6 @@ const COUNTING_EMOJIS: CountingEmoji[] = [
   { emoji: "🧦", name: "sock" },
 ];
 
-const EQUATIONS_PER_ROUND = 3;
 
 const MIN_MAX_SUM = 5;
 const MAX_MAX_SUM = 200;
@@ -673,6 +673,7 @@ export default function MathGame() {
   const [isCorrect, setIsCorrect] = useState<boolean | null>(null);
   const [score, setScore] = useState({ correct: 0, wrong: 0 });
   const [questionNumber, setQuestionNumber] = useState(0);
+  const [equationsPerRound, setEquationsPerRound] = useState(4);
   const [celebration, setCelebration] = useState<"pop" | "tornado" | "fireworks" | null>(null);
   const [showRain, setShowRain] = useState(false);
   const [isEmojiMode, setIsEmojiMode] = useState(false);
@@ -746,7 +747,7 @@ export default function MathGame() {
     if (hasAdvancedRef.current) return;
     hasAdvancedRef.current = true;
 
-    if (questionNumber >= EQUATIONS_PER_ROUND) {
+    if (questionNumber >= equationsPerRound) {
       setGameState("roundEnd");
     } else {
       setQuestionNumber((prev) => prev + 1);
@@ -812,7 +813,7 @@ export default function MathGame() {
   const showFloatingBackground = gameState === "start" || gameState === "roundEnd";
 
   return (
-    <div className="h-screen w-screen overflow-hidden bg-gradient-to-br from-purple-400 via-pink-400 to-red-400 flex flex-col items-center justify-center p-2 sm:p-4 relative">
+    <div className="min-h-screen w-full overflow-x-hidden bg-gradient-to-br from-purple-400 via-pink-400 to-red-400 flex flex-col items-center justify-center p-2 sm:p-4 relative">
       {gameState === "intro" && <IntroAnimation onComplete={handleIntroComplete} />}
 
       {showFloatingBackground && <FloatingBackground />}
@@ -826,7 +827,8 @@ export default function MathGame() {
       {gameState === "start" && (
         <div className="bg-white rounded-3xl p-5 sm:p-8 [@media(max-height:700px)]:p-5 shadow-2xl text-center relative z-10 w-full max-w-sm sm:max-w-md">
           <p className="text-xl sm:text-2xl mb-2 sm:mb-4 [@media(max-height:700px)]:mb-1 text-gray-700">Ready to play?</p>
-          <p className="text-base sm:text-lg mb-3 sm:mb-4 [@media(max-height:700px)]:mb-2 text-gray-500">Answer {EQUATIONS_PER_ROUND} math questions!</p>
+          <p className="text-base sm:text-lg mb-3 sm:mb-4 [@media(max-height:700px)]:mb-2 text-gray-500">Answer {equationsPerRound} math questions!</p>
+          <RoundLengthPicker value={equationsPerRound} onChange={setEquationsPerRound} />
           <MaxSumSetting draft={maxSumDraft} onDraftChange={setMaxSumDraft} onCommit={commitMaxSum} />
           <button
             onClick={startGame}
@@ -850,7 +852,7 @@ export default function MathGame() {
           </div>
 
           <div className="text-xs sm:text-sm text-gray-500 mb-2 sm:mb-4 [@media(max-height:700px)]:mb-1">
-            Question {questionNumber} of {EQUATIONS_PER_ROUND}
+            Question {questionNumber} of {equationsPerRound}
           </div>
 
           {/* Equation Display */}
@@ -914,7 +916,7 @@ export default function MathGame() {
         <div className="bg-white rounded-3xl p-5 sm:p-8 [@media(max-height:700px)]:p-4 shadow-2xl text-center relative z-10 w-full max-w-sm sm:max-w-md">
           <h2 className="text-2xl sm:text-4xl font-bold mb-3 sm:mb-6 [@media(max-height:700px)]:mb-1 text-gray-800">Round Complete!</h2>
           <div className="text-4xl sm:text-6xl mb-3 [@media(max-height:700px)]:mb-1 [@media(max-height:700px)]:text-3xl">
-            {score.correct === EQUATIONS_PER_ROUND ? "⭐" : score.correct >= 2 ? "👏" : "💪"}
+            {score.correct === equationsPerRound ? "⭐" : score.correct >= 2 ? "👏" : "💪"}
           </div>
           <div className="text-xl sm:text-2xl mb-3 [@media(max-height:700px)]:mb-1">
             <span className="text-green-600 font-bold">{score.correct} correct</span>
@@ -922,12 +924,13 @@ export default function MathGame() {
             <span className="text-red-600 font-bold">{score.wrong} wrong</span>
           </div>
           <p className="text-lg sm:text-xl text-gray-600 mb-3 sm:mb-4 [@media(max-height:700px)]:mb-2 [@media(max-height:700px)]:text-base">
-            {score.correct === EQUATIONS_PER_ROUND
+            {score.correct === equationsPerRound
               ? "Perfect! You're a math superstar!"
               : score.correct >= 2
               ? "Great job! Keep practicing!"
               : "Good try! Let's practice more!"}
           </p>
+          <RoundLengthPicker value={equationsPerRound} onChange={setEquationsPerRound} />
           <MaxSumSetting draft={maxSumDraft} onDraftChange={setMaxSumDraft} onCommit={commitMaxSum} />
           <button
             onClick={startGame}
