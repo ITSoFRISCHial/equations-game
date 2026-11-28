@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback, useMemo, useRef, useSyncExternalStore } from "react";
 import SunBadge, { POP_DURATION_MS, type SunState } from "./SunBadge";
-import { ConfettiTornado, RainStorm } from "./Effects";
+import { ConfettiTornado, Fireworks, RainStorm } from "./Effects";
 
 interface Equation {
   num1: number;
@@ -661,6 +661,10 @@ function MaxSumSetting({
   );
 }
 
+function randomCelebration() {
+  return (["pop", "tornado", "fireworks"] as const)[Math.floor(Math.random() * 3)];
+}
+
 export default function MathGame() {
   const [gameState, setGameState] = useState<"intro" | "start" | "playing" | "feedback" | "roundEnd">("intro");
   const [equation, setEquation] = useState<Equation | null>(null);
@@ -669,7 +673,7 @@ export default function MathGame() {
   const [isCorrect, setIsCorrect] = useState<boolean | null>(null);
   const [score, setScore] = useState({ correct: 0, wrong: 0 });
   const [questionNumber, setQuestionNumber] = useState(0);
-  const [showTornado, setShowTornado] = useState(false);
+  const [celebration, setCelebration] = useState<"pop" | "tornado" | "fireworks" | null>(null);
   const [showRain, setShowRain] = useState(false);
   const [isEmojiMode, setIsEmojiMode] = useState(false);
   const [currentEmoji, setCurrentEmoji] = useState<CountingEmoji>(COUNTING_EMOJIS[0]);
@@ -708,6 +712,7 @@ export default function MathGame() {
     setChoices(generateAnswerChoices(newEquation.answer, maxSum));
     setSelectedAnswer(null);
     setIsCorrect(null);
+    setCelebration(null);
     setCurrentEmoji(getRandomEmoji());
     setGameState("playing");
   }, []);
@@ -729,19 +734,13 @@ export default function MathGame() {
     setGameState("feedback");
 
     if (correct) {
+      setCelebration(randomCelebration());
       setScore((prev) => ({ ...prev, correct: prev.correct + 1 }));
     } else {
       setScore((prev) => ({ ...prev, wrong: prev.wrong + 1 }));
       setShowRain(true);
     }
   };
-
-  // On a correct answer, start the tornado only after the last sun has popped.
-  useEffect(() => {
-    if (gameState !== "feedback" || !isCorrect) return;
-    const timer = window.setTimeout(() => setShowTornado(true), LAST_POP_DELAY_MS + POP_DURATION_MS);
-    return () => window.clearTimeout(timer);
-  }, [gameState, isCorrect]);
 
   const nextQuestion = () => {
     if (hasAdvancedRef.current) return;
@@ -761,17 +760,22 @@ export default function MathGame() {
   useEffect(() => {
     nextQuestionRef.current = nextQuestion;
   });
-  const handleTornadoDone = useCallback(() => {
-    setShowTornado(false);
+  const handleCelebrationDone = useCallback(() => {
+    setCelebration(null);
     nextQuestionRef.current();
   }, []);
+  useEffect(() => {
+    if (celebration !== "pop") return;
+    const timer = window.setTimeout(handleCelebrationDone, LAST_POP_DELAY_MS + POP_DURATION_MS);
+    return () => window.clearTimeout(timer);
+  }, [celebration, handleCelebrationDone]);
   const handleRainDone = useCallback(() => {
     setShowRain(false);
     nextQuestionRef.current();
   }, []);
 
   const sunState: SunState =
-    gameState === "feedback" ? (isCorrect ? "explode" : "cloud") : "idle";
+    gameState === "feedback" ? (isCorrect ? (celebration === "pop" ? "explode" : "idle") : "cloud") : "idle";
 
   const toggleMode = () => {
     setIsEmojiMode((prev) => !prev);
@@ -813,7 +817,8 @@ export default function MathGame() {
 
       {showFloatingBackground && <FloatingBackground />}
 
-      {showTornado && <ConfettiTornado onDone={handleTornadoDone} />}
+      {celebration === "tornado" && <ConfettiTornado onDone={handleCelebrationDone} />}
+      {celebration === "fireworks" && <Fireworks onDone={handleCelebrationDone} />}
       {showRain && <RainStorm onDone={handleRainDone} durationMs={3000} />}
 
       {gameState !== "intro" && <RainbowTitle />}
