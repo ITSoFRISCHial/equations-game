@@ -1,6 +1,8 @@
 "use client";
 
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import SunBadge, { type SunState } from "./SunBadge";
+import { ConfettiTornado, RainStorm } from "./Effects";
 
 interface Equation {
   num1: number;
@@ -39,16 +41,6 @@ const COUNTING_EMOJIS: CountingEmoji[] = [
   { emoji: "🏠", name: "house" },
   { emoji: "🎁", name: "gift" },
   { emoji: "🧦", name: "sock" },
-];
-
-const RAINBOW_COLORS = [
-  "#FF0000",
-  "#FF7F00",
-  "#FFFF00",
-  "#00FF00",
-  "#0000FF",
-  "#4B0082",
-  "#9400D3",
 ];
 
 const EQUATIONS_PER_ROUND = 3;
@@ -268,55 +260,74 @@ function EmojiGroup({ count, emoji, maxPerRow = 5 }: { count: number; emoji: str
 
 function EmojiEquationDisplay({
   equation,
-  currentEmoji
+  currentEmoji,
+  sunState,
 }: {
   equation: Equation;
   currentEmoji: CountingEmoji;
+  sunState: SunState;
 }) {
   return (
     <div className="flex items-center justify-center gap-2 sm:gap-4 w-full">
       {/* First group */}
       <div className="flex flex-col items-center">
-        <div className="text-3xl sm:text-4xl md:text-5xl font-bold text-gray-800 mb-1">
+        <SunBadge state={sunState} size={64} delay={0} className="text-3xl sm:text-4xl font-bold text-gray-800 mb-1">
           {equation.num1}
-        </div>
+        </SunBadge>
         <div className="bg-gray-100 rounded-xl p-2 min-h-[60px] flex items-center justify-center">
           <EmojiGroup count={equation.num1} emoji={currentEmoji.emoji} />
         </div>
       </div>
 
       {/* Operator */}
-      <div className="text-4xl sm:text-5xl md:text-6xl font-bold text-gray-800">
-        {equation.operator}
-      </div>
+      <SunBadge state={sunState} size={64} delay={80} className="text-4xl sm:text-5xl font-bold text-gray-800">
+        {equation.operator === "-" ? "−" : "+"}
+      </SunBadge>
 
       {/* Second group */}
       <div className="flex flex-col items-center">
-        <div className="text-3xl sm:text-4xl md:text-5xl font-bold text-gray-800 mb-1">
+        <SunBadge state={sunState} size={64} delay={160} className="text-3xl sm:text-4xl font-bold text-gray-800 mb-1">
           {equation.num2}
-        </div>
+        </SunBadge>
         <div className="bg-gray-100 rounded-xl p-2 min-h-[60px] flex items-center justify-center">
           <EmojiGroup count={equation.num2} emoji={currentEmoji.emoji} />
         </div>
       </div>
 
       {/* Equals */}
-      <div className="text-4xl sm:text-5xl md:text-6xl font-bold text-gray-800">
+      <SunBadge state={sunState} size={64} delay={240} className="text-4xl sm:text-5xl font-bold text-gray-800">
         =
-      </div>
+      </SunBadge>
 
       {/* Question mark */}
-      <div className="text-4xl sm:text-5xl md:text-6xl font-bold text-gray-800">
+      <SunBadge state={sunState} size={64} delay={320} className="text-4xl sm:text-5xl font-bold text-gray-800">
         ?
-      </div>
+      </SunBadge>
     </div>
   );
 }
 
-function TextEquationDisplay({ equation }: { equation: Equation }) {
+function TextEquationDisplay({ equation, sunState }: { equation: Equation; sunState: SunState }) {
+  const tokens = [
+    String(equation.num1),
+    equation.operator === "-" ? "−" : "+",
+    String(equation.num2),
+    "=",
+    "?",
+  ];
   return (
-    <div className="text-5xl sm:text-6xl md:text-7xl font-bold text-gray-800">
-      {equation.num1} {equation.operator} {equation.num2} = ?
+    <div className="flex items-center justify-center gap-0 sm:gap-2">
+      {tokens.map((t, i) => (
+        <SunBadge
+          key={i}
+          state={sunState}
+          size={76}
+          delay={i * 80}
+          className="text-4xl sm:text-5xl md:text-6xl font-bold text-gray-800"
+        >
+          {t}
+        </SunBadge>
+      ))}
     </div>
   );
 }
@@ -411,102 +422,6 @@ function ModeToggle({
   );
 }
 
-interface Particle {
-  id: number;
-  x: number;
-  y: number;
-  vx: number;
-  vy: number;
-  color: string;
-  size: number;
-  opacity: number;
-  isNumber?: boolean;
-}
-
-function Fireworks({ number, onComplete }: { number: number; onComplete: () => void }) {
-  const [particles, setParticles] = useState<Particle[]>([]);
-
-  useEffect(() => {
-    for (let i = 0; i < 5; i++) {
-      setTimeout(() => {
-        const fw = {
-          x: Math.random() * 80 + 10,
-          y: Math.random() * 60 + 20,
-        };
-
-        const newParticles: Particle[] = [];
-        for (let j = 0; j < 30; j++) {
-          const angle = (Math.PI * 2 * j) / 30;
-          const speed = Math.random() * 5 + 3;
-          newParticles.push({
-            id: Date.now() + i * 100 + j,
-            x: fw.x,
-            y: fw.y,
-            vx: Math.cos(angle) * speed,
-            vy: Math.sin(angle) * speed,
-            color: RAINBOW_COLORS[Math.floor(Math.random() * RAINBOW_COLORS.length)],
-            size: Math.random() * 8 + 4,
-            opacity: 1,
-            isNumber: j % 5 === 0,
-          });
-        }
-        setParticles((prev) => [...prev, ...newParticles]);
-      }, i * 200);
-    }
-
-    const interval = setInterval(() => {
-      setParticles((prev) =>
-        prev
-          .map((p) => ({
-            ...p,
-            x: p.x + p.vx * 0.5,
-            y: p.y + p.vy * 0.5,
-            vy: p.vy + 0.1,
-            opacity: p.opacity - 0.02,
-          }))
-          .filter((p) => p.opacity > 0)
-      );
-    }, 30);
-
-    const timeout = setTimeout(() => {
-      clearInterval(interval);
-      onComplete();
-    }, 3000);
-
-    return () => {
-      clearInterval(interval);
-      clearTimeout(timeout);
-    };
-  }, [onComplete]);
-
-  return (
-    <div className="fixed inset-0 pointer-events-none z-50 overflow-hidden">
-      {particles.map((p) => (
-        <div
-          key={p.id}
-          className="absolute font-bold flex items-center justify-center"
-          style={{
-            left: `${p.x}%`,
-            top: `${p.y}%`,
-            width: p.isNumber ? "40px" : `${p.size}px`,
-            height: p.isNumber ? "40px" : `${p.size}px`,
-            backgroundColor: p.isNumber ? "transparent" : p.color,
-            borderRadius: "50%",
-            opacity: p.opacity,
-            transform: "translate(-50%, -50%)",
-            boxShadow: p.isNumber ? "none" : `0 0 ${p.size}px ${p.color}`,
-            fontSize: p.isNumber ? "24px" : "0",
-            color: p.color,
-            textShadow: p.isNumber ? `0 0 10px ${p.color}, 0 0 20px ${p.color}` : "none",
-          }}
-        >
-          {p.isNumber ? number : ""}
-        </div>
-      ))}
-    </div>
-  );
-}
-
 function RainbowTitle() {
   return (
     <h1 className="text-3xl sm:text-4xl md:text-6xl font-bold mb-4 sm:mb-6 md:mb-8 text-center">
@@ -527,7 +442,8 @@ export default function MathGame() {
   const [isCorrect, setIsCorrect] = useState<boolean | null>(null);
   const [score, setScore] = useState({ correct: 0, wrong: 0 });
   const [questionNumber, setQuestionNumber] = useState(0);
-  const [showFireworks, setShowFireworks] = useState(false);
+  const [showTornado, setShowTornado] = useState(false);
+  const [showRain, setShowRain] = useState(false);
   const [isEmojiMode, setIsEmojiMode] = useState(false);
   const [currentEmoji, setCurrentEmoji] = useState<CountingEmoji>(COUNTING_EMOJIS[0]);
 
@@ -561,14 +477,11 @@ export default function MathGame() {
 
     if (correct) {
       setScore((prev) => ({ ...prev, correct: prev.correct + 1 }));
-      setShowFireworks(true);
+      setShowTornado(true);
     } else {
       setScore((prev) => ({ ...prev, wrong: prev.wrong + 1 }));
+      setShowRain(true);
     }
-  };
-
-  const handleFireworksComplete = () => {
-    setShowFireworks(false);
   };
 
   const nextQuestion = () => {
@@ -579,6 +492,24 @@ export default function MathGame() {
       startNewQuestion();
     }
   };
+
+  // The effects call onDone from timers, so route through a ref to always
+  // run the latest nextQuestion (it reads questionNumber).
+  const nextQuestionRef = useRef(nextQuestion);
+  useEffect(() => {
+    nextQuestionRef.current = nextQuestion;
+  });
+  const handleTornadoDone = useCallback(() => {
+    setShowTornado(false);
+    nextQuestionRef.current();
+  }, []);
+  const handleRainDone = useCallback(() => {
+    setShowRain(false);
+    nextQuestionRef.current();
+  }, []);
+
+  const sunState: SunState =
+    gameState === "feedback" ? (isCorrect ? "explode" : "cloud") : "idle";
 
   const toggleMode = () => {
     setIsEmojiMode((prev) => !prev);
@@ -617,9 +548,8 @@ export default function MathGame() {
 
       {showFloatingBackground && <FloatingBackground />}
 
-      {showFireworks && equation && (
-        <Fireworks number={equation.answer} onComplete={handleFireworksComplete} />
-      )}
+      {showTornado && <ConfettiTornado onDone={handleTornadoDone} />}
+      {showRain && <RainStorm onDone={handleRainDone} durationMs={3000} />}
 
       {gameState !== "intro" && <RainbowTitle />}
 
@@ -637,7 +567,7 @@ export default function MathGame() {
       )}
 
       {(gameState === "playing" || gameState === "feedback") && equation && (
-        <div className="bg-white rounded-2xl sm:rounded-3xl p-3 sm:p-6 md:p-8 shadow-2xl text-center w-full max-w-xs sm:max-w-md md:max-w-lg relative z-10 flex flex-col">
+        <div className="bg-white rounded-2xl sm:rounded-3xl p-3 sm:p-6 md:p-8 shadow-2xl text-center w-full max-w-xs sm:max-w-md md:max-w-lg relative z-50 flex flex-col">
           {/* Header with score, mode toggle, and play button */}
           <div className="flex items-center justify-between mb-2 sm:mb-4 gap-2">
             <span className="text-green-600 font-bold text-sm sm:text-lg">✓ {score.correct}</span>
@@ -655,9 +585,9 @@ export default function MathGame() {
           {/* Equation Display */}
           <div className="mb-4 sm:mb-6 md:mb-8 flex items-center justify-center min-h-[80px] sm:min-h-[120px]">
             {isEmojiMode ? (
-              <EmojiEquationDisplay equation={equation} currentEmoji={currentEmoji} />
+              <EmojiEquationDisplay equation={equation} currentEmoji={currentEmoji} sunState={sunState} />
             ) : (
-              <TextEquationDisplay equation={equation} />
+              <TextEquationDisplay equation={equation} sunState={sunState} />
             )}
           </div>
 
@@ -672,7 +602,22 @@ export default function MathGame() {
                   gameState === "playing" ? "hover:scale-110 active:scale-95" : ""
                 } shadow-lg disabled:cursor-not-allowed`}
               >
-                {choice}
+                <SunBadge
+                  state={
+                    gameState === "feedback"
+                      ? isCorrect
+                        ? "explode"
+                        : choice === equation.answer
+                        ? "idle"
+                        : "cloud"
+                      : "idle"
+                  }
+                  size={52}
+                  delay={index * 120}
+                  className="text-gray-900"
+                >
+                  {choice}
+                </SunBadge>
               </button>
             ))}
           </div>
@@ -688,14 +633,6 @@ export default function MathGame() {
                 <div className="text-lg sm:text-2xl font-bold text-red-600">
                   The answer was {equation.answer}
                 </div>
-              )}
-              {!showFireworks && (
-                <button
-                  onClick={nextQuestion}
-                  className="mt-2 sm:mt-4 bg-gradient-to-r from-purple-500 to-pink-500 text-white text-base sm:text-xl font-bold py-2 sm:py-3 px-6 sm:px-8 rounded-full transform hover:scale-110 transition-transform shadow-lg"
-                >
-                  {questionNumber >= EQUATIONS_PER_ROUND ? "See Results" : "Next Question"}
-                </button>
               )}
             </div>
           )}
