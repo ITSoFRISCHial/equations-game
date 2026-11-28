@@ -1,5 +1,7 @@
 {
   "domain": "times.jeremyfrisch.org",
   "build_command": "npm run build",
-  "output_directory": "out"
+  "output_directory": "out",
+  "worker": "equations-game",
+  "repo": "ITSoFRISCHial/equations-game"
 }
