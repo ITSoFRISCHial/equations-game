@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback, useMemo } from "react";
+import RoundLengthPicker from "./RoundLengthPicker";
 
 interface Equation {
   num1: number;
@@ -47,8 +48,6 @@ const RAINBOW_COLORS = [
   "#5E5CE6",
   "#BF5AF2",
 ];
-
-const EQUATIONS_PER_ROUND = 5;
 
 const TITLE_LETTERS = [
   { char: "T", color: "#FF3B3B" },
@@ -501,6 +500,7 @@ export default function TimesGame() {
   const [isCorrect, setIsCorrect] = useState<boolean | null>(null);
   const [score, setScore] = useState({ correct: 0, wrong: 0 });
   const [questionNumber, setQuestionNumber] = useState(0);
+  const [equationsPerRound, setEquationsPerRound] = useState(4);
   const [showFireworks, setShowFireworks] = useState(false);
   const [isEmojiMode, setIsEmojiMode] = useState(false);
   const [currentEmoji, setCurrentEmoji] = useState<CountingEmoji>(COUNTING_EMOJIS[0]);
@@ -549,7 +549,7 @@ export default function TimesGame() {
   const handleFireworksComplete = () => setShowFireworks(false);
 
   const nextQuestion = () => {
-    if (questionNumber >= EQUATIONS_PER_ROUND) {
+    if (questionNumber >= equationsPerRound) {
       setGameState("roundEnd");
     } else {
       setQuestionNumber((prev) => prev + 1);
@@ -584,7 +584,7 @@ export default function TimesGame() {
   const showFloatingBackground = gameState === "start" || gameState === "roundEnd";
 
   return (
-    <div className="h-screen w-screen overflow-hidden bg-gradient-to-br from-indigo-400 via-purple-400 to-pink-400 flex flex-col items-center justify-center p-2 sm:p-4 relative">
+    <div className="min-h-screen w-full overflow-x-hidden bg-gradient-to-br from-indigo-400 via-purple-400 to-pink-400 flex flex-col items-center justify-center p-2 sm:p-4 relative">
       {gameState === "intro" && <IntroAnimation onComplete={handleIntroComplete} />}
 
       {showFloatingBackground && <FloatingBackground />}
@@ -600,8 +600,10 @@ export default function TimesGame() {
           <div className="text-5xl mb-3">✖️</div>
           <p className="text-xl sm:text-2xl mb-3 text-gray-700 font-bold">Ready to play?</p>
           <p className="text-base sm:text-lg mb-4 text-gray-500">
-            Answer {EQUATIONS_PER_ROUND} times questions! Tap 🍎 to see the pictures or 🔊 to hear it.
+            Answer {equationsPerRound} times questions! Tap 🍎 to see the pictures or 🔊 to hear it.
           </p>
+
+          <RoundLengthPicker value={equationsPerRound} onChange={setEquationsPerRound} />
 
           {/* Biggest-answer stepper */}
           <div className="mb-5 sm:mb-6">
@@ -650,7 +652,7 @@ export default function TimesGame() {
           </div>
 
           <div className="text-xs sm:text-sm text-gray-500 mb-2 sm:mb-4">
-            Question {questionNumber} of {EQUATIONS_PER_ROUND}
+            Question {questionNumber} of {equationsPerRound}
           </div>
 
           <div className="mb-4 sm:mb-6 md:mb-8 flex items-center justify-center min-h-[80px] sm:min-h-[120px]">
@@ -692,7 +694,7 @@ export default function TimesGame() {
                   onClick={nextQuestion}
                   className="mt-2 sm:mt-4 bg-gradient-to-r from-purple-500 to-pink-500 text-white text-base sm:text-xl font-bold py-2 sm:py-3 px-6 sm:px-8 rounded-full transform hover:scale-110 transition-transform shadow-lg"
                 >
-                  {questionNumber >= EQUATIONS_PER_ROUND ? "See Results" : "Next Question"}
+                  {questionNumber >= equationsPerRound ? "See Results" : "Next Question"}
                 </button>
               )}
             </div>
@@ -704,19 +706,20 @@ export default function TimesGame() {
         <div className="bg-white rounded-3xl p-6 sm:p-8 shadow-2xl text-center relative z-10 max-w-sm sm:max-w-md">
           <h2 className="text-2xl sm:text-4xl font-bold mb-4 sm:mb-6 text-gray-800">Round Complete!</h2>
           <div className="text-4xl sm:text-6xl mb-4">
-            {score.correct === EQUATIONS_PER_ROUND ? "⭐" : score.correct >= 3 ? "👏" : "💪"}
+            {score.correct === equationsPerRound ? "⭐" : score.correct >= 3 ? "👏" : "💪"}
           </div>
           <div className="text-xl sm:text-2xl mb-4">
             <span className="text-green-600 font-bold">{score.correct} correct</span> &{" "}
             <span className="text-red-600 font-bold">{score.wrong} wrong</span>
           </div>
           <p className="text-lg sm:text-xl text-gray-600 mb-4 sm:mb-6">
-            {score.correct === EQUATIONS_PER_ROUND
+            {score.correct === equationsPerRound
               ? "Perfect! You're a times superstar!"
               : score.correct >= 3
               ? "Great job! Keep practicing!"
               : "Good try! Let's practice more!"}
           </p>
+          <RoundLengthPicker value={equationsPerRound} onChange={setEquationsPerRound} />
           <button
             onClick={startGame}
             className="bg-gradient-to-r from-green-400 to-blue-500 text-white text-xl sm:text-2xl font-bold py-3 sm:py-4 px-8 sm:px-10 rounded-full transform hover:scale-110 transition-transform shadow-lg"
