@@ -1,9 +1,12 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 
 const EMOJIS = ["🎉", "⭐", "🌈", "🍭", "🎈", "💖", "🦄", "🍬", "✨", "🎊", "🍩", "🌟", "🧁", "🍓", "💜", "🎀"];
-const COLORS = ["#ff4d6d", "#ffb703", "#06d6a0", "#118ab2", "#8338ec", "#ff6bd6", "#3a86ff", "#fb5607", "#ffe066", "#4cc9f0"];
+const COLORS = ["#ff1f5a", "#ff9500", "#00b878", "#0b7fab", "#8338ec", "#ff2fc0", "#1f6bff", "#fb5607", "#ffc400", "#00a6e0"];
+const BAND_COLORS = ["#7b2ff7", "#2563eb", "#db2777", "#0891b2"];
+const BAND_COUNT = 14;
 
 const SPIN_MS = 5000;
 const BOOM_MS = 1000;
@@ -74,7 +77,7 @@ export function ConfettiTornado({ onDone }: { onDone: () => void }) {
         el.style.height = `${hgt}px`;
         el.style.background = pick(COLORS);
         el.style.borderRadius = circle ? "50%" : "2px";
-        el.style.boxShadow = "inset 0 0 0 1px rgba(255,255,255,0.35)";
+        el.style.boxShadow = "0 0 0 1.5px rgba(50,15,90,0.7)";
       }
       stage.appendChild(el);
       const h = Math.pow(Math.random(), 0.8);
@@ -98,6 +101,23 @@ export function ConfettiTornado({ onDone }: { onDone: () => void }) {
       });
     }
 
+    // Swirling wind bands give the funnel a solid outline over the white card.
+    const bands = Array.from({ length: BAND_COUNT }, (_, i) => {
+      const el = document.createElement("div");
+      el.className = "fx-band";
+      const color = BAND_COLORS[i % BAND_COLORS.length];
+      const h = i / (BAND_COUNT - 1);
+      const r = minR + (maxR - minR) * h;
+      el.style.width = el.style.height = `${r * 2}px`;
+      el.style.borderWidth = `${5 + h * 9}px`;
+      el.style.borderTopColor = color;
+      el.style.borderBottomColor = color;
+      el.style.borderLeftColor = `${color}99`;
+      el.style.borderRightColor = "transparent";
+      stage.appendChild(el);
+      return { el, h, r, angle: rand(0, 360), speed: rand(380, 620), x: 0, y: 0 };
+    });
+
     let raf = 0;
     let exploded = false;
     let done = false;
@@ -116,19 +136,26 @@ export function ConfettiTornado({ onDone }: { onDone: () => void }) {
         spinTime += dt * accel;
         const secs = t / 1000;
         const grow = Math.min(1, t / 600); // tornado grows in
+        // sway: the top leans more than the bottom
+        const swayAt = (h: number) =>
+          Math.sin(secs * 1.6) * vw * 0.08 * (0.3 + h) + Math.sin(secs * 3.1 + h * 3) * 12;
+        for (const b of bands) {
+          b.x = swayAt(b.h);
+          b.y = -b.h * height * grow;
+          b.el.style.opacity = String(0.85 * grow);
+          b.el.style.transform = `translate3d(${b.x - b.r}px, ${b.y - b.r}px, 0) scale(${grow}) rotateX(78deg) rotateZ(${b.angle + spinTime * b.speed}deg)`;
+        }
         for (const q of particles) {
           const a = q.angle + spinTime * q.speed;
           const r = (minR + (maxR - minR) * q.h) * grow;
-          // sway: the top leans more than the bottom
-          const sway = Math.sin(secs * 1.6) * vw * 0.08 * (0.3 + q.h) + Math.sin(secs * 3.1 + q.h * 3) * 12;
-          const x = Math.cos(a) * r + sway;
+          const x = Math.cos(a) * r + swayAt(q.h);
           const z = Math.sin(a) * r;
           const y = -q.h * height * grow + Math.sin(secs * 4 + q.bobPhase) * q.bobAmp;
           q.x = x;
           q.y = y;
           q.z = z;
           const depth = (z + maxR) / (2 * maxR); // 0 back, 1 front
-          q.el.style.opacity = String(0.55 + 0.45 * depth);
+          q.el.style.opacity = String(0.75 + 0.25 * depth);
           q.el.style.transform = q.isEmoji
             ? `translate3d(${x}px, ${y}px, ${z}px)`
             : `translate3d(${x}px, ${y}px, ${z}px) rotateX(${secs * q.spinX}deg) rotateY(${secs * q.spinY}deg)`;
@@ -148,6 +175,11 @@ export function ConfettiTornado({ onDone }: { onDone: () => void }) {
         }
         const e = Math.min(1, (t - SPIN_MS) / BOOM_MS);
         const ease = 1 - Math.pow(1 - e, 3);
+        for (const b of bands) {
+          const s = 1 + ease * 1.8;
+          b.el.style.opacity = String(0.85 * (1 - e));
+          b.el.style.transform = `translate3d(${b.x - b.r}px, ${b.y - b.r}px, 0) scale(${s}) rotateX(78deg) rotateZ(${b.angle + spinTime * b.speed + ease * 180}deg)`;
+        }
         for (const q of particles) {
           const x = q.x + q.vx * ease;
           const y = q.y + q.vy * ease + 500 * e * e; // a little gravity
@@ -171,14 +203,19 @@ export function ConfettiTornado({ onDone }: { onDone: () => void }) {
     return () => {
       cancelAnimationFrame(raf);
       for (const q of particles) q.el.remove();
+      for (const b of bands) b.el.remove();
     };
   }, []);
 
-  return (
+  // Only ever mounted after user interaction; the guard keeps prerendering safe.
+  if (typeof document === "undefined") return null;
+
+  // Portalled to <body> so it sits in front of the game card and everything else.
+  return createPortal(
     <div className="fx-tornado-root" aria-hidden="true">
       <style>{`
         .fx-tornado-root {
-          position: fixed; inset: 0; pointer-events: none; z-index: 40; overflow: hidden;
+          position: fixed; inset: 0; pointer-events: none; z-index: 100; overflow: hidden;
           perspective: 900px; perspective-origin: 50% 40%;
         }
         .fx-tornado-stage {
@@ -190,6 +227,10 @@ export function ConfettiTornado({ onDone }: { onDone: () => void }) {
           will-change: transform, opacity; backface-visibility: visible;
           filter: drop-shadow(0 2px 3px rgba(0,0,0,0.18));
         }
+        .fx-band {
+          position: absolute; left: 0; top: 0; box-sizing: border-box; border-style: solid; border-radius: 50%;
+          opacity: 0; will-change: transform, opacity;
+        }
         .fx-flash {
           position: absolute; inset: 0; opacity: 0;
           background: radial-gradient(circle at 50% 55%, #fff 0%, rgba(255,250,200,0.85) 25%, rgba(255,200,240,0.3) 55%, transparent 75%);
@@ -199,7 +240,7 @@ export function ConfettiTornado({ onDone }: { onDone: () => void }) {
         .fx-ring {
           position: absolute; left: 50%; top: 55%; width: 40px; height: 40px; margin: -20px 0 0 -20px;
           border-radius: 50%; opacity: 0;
-          border: 10px solid rgba(255,255,255,0.95);
+          border: 10px solid #ff2fc0;
           box-shadow: 0 0 40px 10px rgba(255,220,120,0.8), inset 0 0 30px 6px rgba(255,120,220,0.6);
         }
         .fx-ring-on { animation: fx-ring 900ms cubic-bezier(.15,.7,.3,1) forwards; }
@@ -214,7 +255,8 @@ export function ConfettiTornado({ onDone }: { onDone: () => void }) {
       <div ref={stageRef} className="fx-tornado-stage" />
       <div ref={flashRef} className="fx-flash" />
       <div ref={ringRef} className="fx-ring" />
-    </div>
+    </div>,
+    document.body
   );
 }
 
