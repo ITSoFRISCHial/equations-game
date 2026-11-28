@@ -26,7 +26,7 @@ The app is a static export (`out/`) served by the Cloudflare Worker `equations-g
 |---|---|
 | `times.jeremyfrisch.org/` and `/times` | Times game |
 | `times.jeremyfrisch.org/add` | Add/subtract game |
-| `equationsgame.jeremyfrisch.org/` | Redirects to `times.jeremyfrisch.org/` |
+| `equationsgame.jeremyfrisch.org/` | Add/subtract game |
 
 Cloudflare Workers Builds deploys `main` to production and builds a preview for each pull request. Do not run a manual deploy command. `/deployment.json` reports the live commit.
 

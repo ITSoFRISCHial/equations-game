@@ -1,8 +1,8 @@
 // Cloudflare Worker that serves the static export and adds host-based routing.
 //
-// - times.jeremyfrisch.org/            -> the Times game (static index.html)
-// - equationsgame.jeremyfrisch.org/    -> redirect to the Times game's own domain
-// - /add  -> the original add/subtract game
+// - times.jeremyfrisch.org/          -> the Times game (static index.html)
+// - equationsgame.jeremyfrisch.org/  -> the add/subtract game, served in place
+// - /add   -> the add/subtract game
 // - /times -> the Times game
 //
 // All other requests are served straight from the static assets.
@@ -16,7 +16,7 @@ export default {
     const url = new URL(request.url);
 
     if (url.pathname === "/" && url.hostname === "equationsgame.jeremyfrisch.org") {
-      return Response.redirect("https://times.jeremyfrisch.org/", 302);
+      return env.ASSETS.fetch(new Request(new URL("/add", url), request));
     }
 
     return env.ASSETS.fetch(request);
